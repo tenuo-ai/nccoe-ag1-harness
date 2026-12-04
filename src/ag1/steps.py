@@ -436,11 +436,17 @@ def ag1_06(adapter=None) -> StepResult:
     r.decision("approval used after it expired (1s validity, used after 2.2s)",
                w.call(ra, "deploy.staging", args, approvals=[short], intent="attack"), False, "approval")
     valid = approval(w.release_approver)
-    r.decision("valid action-bound approval", w.call(ra, "deploy.staging", args, approvals=[valid]), True)
+    # Reuse the exact successful proof, even if the clock crosses a PoP window
+    # while the request travels between services.
+    proof_time = int(time.time())
+    proof = a.prove(ra.chain, ra.principal, "deploy.staging", args, at=proof_time)
+    r.decision("valid action-bound approval",
+               w.gateway.handle(Request(ra.name, ra.chain, "deploy.staging", args, proof, [valid])), True)
     r.decision("same approval reused for a second, identical deploy",
-               w.call(ra, "deploy.staging", args, approvals=[valid], intent="attack"), False, "replay")
-    # A proof from an earlier moment has different bytes, so only the approval's own record can refuse this.
-    new_proof = a.prove(ra.chain, ra.principal, "deploy.staging", args, at=int(time.time()) - 30)
+               w.gateway.handle(Request(ra.name, ra.chain, "deploy.staging", args, proof, [valid], intent="attack")),
+               False, "replay")
+    # Anchor the other proof to that same instant, in a different PoP window.
+    new_proof = a.prove(ra.chain, ra.principal, "deploy.staging", args, at=proof_time - 30)
     r.decision("same approval reused with a new proof",
                w.gateway.handle(Request(ra.name, ra.chain, "deploy.staging", args, new_proof, [valid], intent="attack")),
                False, "approval_reuse")
